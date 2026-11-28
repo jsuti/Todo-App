@@ -1,5 +1,13 @@
 import express from "express";
 import cors from "cors";
+import { MongoClient } from "mongodb";
+
+const url = process.env.MONGODB_URL || "mongodb://localhost:27017";
+const client = new MongoClient(url);
+const db = client.db("toDo-App");
+const users = db.collection("users");
+const todos = db.collection("todos");
+const groups = db.collection("groups");
 
 const app = express();
 
@@ -11,64 +19,31 @@ app.use((req, res, next) => {
 app.use(cors({ origin: "http://localhost:5173" }));
 app.use(express.json());
 
-const users = [
-  {
-    id: "dummy-user",
-    email: "justin@example.de",
-    password: "password",
-    name: "Justin",
-    points: 980,
-    bestCategoryId: 4,
-  },
-  {
-    id: "user-1",
-    name: "Leonie",
-    points: 1250,
-    bestCategoryId: 2,
-  },
-  {
-    id: "user-2",
-    name: "Jonas",
-    points: 760,
-    bestCategoryId: 3,
-  },
-  {
-    id: "user-3",
-    name: "Aylin",
-    points: 660,
-    bestCategoryId: 1,
-  },
-];
-
-let todos = [];
-
-let nextTodoId = 2;
-
-let groups = [
-  {
-    id: "testgruppe",
-    name: "Testgruppe",
-    memberIds: ["dummy-user", "user-1", "user-2", "user-3"],
-  },
-];
-
 function publicUser(user) {
   const { password, ...safeUser } = user;
   return safeUser;
 }
 
 // Öffentliche Benutzerdaten für z.B. die Rangliste
-app.get("/users", (req, res) => {
-  res.json(users.map(publicUser));
+app.get("/users", async (req, res) => {
+  const allUsers = await users.find().toArray();
+  res.json(allUsers.map(publicUser));
 });
 
 // Registrierung
-app.post("/users", (req, res) => {
+app.post("/users", async (req, res) => {
   const { email, password } = req.body ?? {};
 
-  const existingUser = users.find(
-    (user) => user.email?.toLowerCase() === email.trim().toLowerCase()
-  );
+  if (typeof email !== "string" || !email.trim() ||
+      typeof password !== "string" || !password) {
+    return res.status(400).json({ error: "E-Mail und Passwort sind erforderlich." });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  const existingUser = await users.findOne({
+    emailNormalized: normalizedEmail,
+  });
 
   if (existingUser) {
     return res.status(400).json({ error: "Diese E-Mail-Adresse existiert bereits." });
@@ -77,24 +52,29 @@ app.post("/users", (req, res) => {
   const user = {
     id: crypto.randomUUID(),
     email: email.trim(),
+    emailNormalized: normalizedEmail,
     password,
     name: email.trim(),
     points: 0,
     bestCategoryId: null,
   };
 
-  users.push(user);
-  res.status(201).json(publicUser(user));
+  const result = await users.insertOne(user);
+
+  res.status(201).json(publicUser({
+    ...user,
+    _id: result.insertedId,
+  }));
 });
 
 // Login
-app.post("/login", (req, res) => {
+app.post("/login", async (req, res) => {
   const { email, password } = req.body ?? {};
   const normalizedEmail = String(email ?? "").trim().toLowerCase();
 
-  const user = users.find(
-    (item) => item.email?.toLowerCase() === normalizedEmail
-  );
+  const user = await users.findOne({
+    emailNormalized: normalizedEmail,
+  });
 
   if (!user) {
     return res.status(404).json({
@@ -112,33 +92,41 @@ app.post("/login", (req, res) => {
 });
 
 // Anzeigenamen ändern
-app.patch("/users/:id", (req, res) => {
-  const user = users.find((item) => item.id === req.params.id);
+app.patch("/users/:id", async (req, res) => {
+  const { name } = req.body ?? {};
 
-  if (!user) {
+  if (typeof name !== "string" || !name.trim()) {
+    return res.status(400).json({ error: "Name darf nicht leer sein" });
+  }
+
+  const result = await users.findOneAndUpdate(
+    { id: req.params.id },
+    { $set: { name: name.trim() } },
+    { returnDocument: "after" }
+  );
+
+  if (!result) {
     return res.status(404).json({ error: "Benutzer nicht gefunden" });
   }
 
-  const { name } = req.body ?? {};
-
-  user.name = name.trim();
-  res.json(publicUser(user));
+  res.json(publicUser(result));
 });
 
 // Alle ToDos eines Benutzers abrufen
-app.get("/users/:userId/todos", (req, res) => {
-  const user = users.find((item) => item.id === req.params.userId);
+app.get("/users/:userId/todos", async (req, res) => {
+  const user = await users.findOne({ id: req.params.userId });
 
   if (!user) {
     return res.status(404).json({ error: "Benutzer nicht gefunden" });
   }
 
-  res.json(todos.filter((todo) => todo.userId === user.id));
+  const userTodos = await todos.find({ userId: user.id }).toArray();
+  res.json(userTodos);
 });
 
 // ToDo für einen Benutzer anlegen
-app.post("/users/:userId/todos", (req, res) => {
-  const user = users.find((item) => item.id === req.params.userId);
+app.post("/users/:userId/todos", async (req, res) => {
+  const user = await users.findOne({ id: req.params.userId });
 
   if (!user) {
     return res.status(404).json({ error: "Benutzer nicht gefunden" });
@@ -151,90 +139,96 @@ app.post("/users/:userId/todos", (req, res) => {
   }
 
   const todo = {
-    id: nextTodoId++,
+    id: crypto.randomUUID(),
     userId: user.id,
     title: title.trim(),
     categoryId: categoryId ?? null,
     completed: false,
   };
 
-  todos.push(todo);
+  await todos.insertOne(todo);
   res.status(201).json(todo);
 });
 
 // ToDo als erledigt markieren bzw. zurücksetzen
-app.patch("/users/:userId/todos/:todoId", (req, res) => {
-  const todo = todos.find(
-    (item) =>
-      item.userId === req.params.userId &&
-      item.id === Number(req.params.todoId)
-  );
+app.patch("/users/:userId/todos/:todoId", async (req, res) => {
+  const todo = await todos.findOne({
+    id: req.params.todoId,
+    userId: req.params.userId,
+  });
 
   if (!todo) {
     return res.status(404).json({ error: "ToDo nicht gefunden" });
   }
 
-  todo.completed = !todo.completed;
-  res.json(todo);
+  const result = await todos.findOneAndUpdate(
+    { id: req.params.todoId, userId: req.params.userId },
+    { $set: { completed: !todo.completed } },
+    { returnDocument: "after" }
+  );
+
+  res.json(result);
 });
 
 // ToDo bearbeiten
-app.put("/users/:userId/todos/:todoId", (req, res) => {
-  const todo = todos.find(
-    (item) =>
-      item.userId === req.params.userId &&
-      item.id === Number(req.params.todoId)
-  );
-
-  if (!todo) {
-    return res.status(404).json({ error: "ToDo nicht gefunden" });
-  }
-
+app.put("/users/:userId/todos/:todoId", async (req, res) => {
   const { title, categoryId, completed } = req.body ?? {};
 
   if (typeof title !== "string" || !title.trim()) {
     return res.status(400).json({ error: "title darf nicht leer sein" });
   }
 
-  todo.title = title.trim();
-  todo.categoryId = categoryId ?? null;
+  const updates = {
+    title: title.trim(),
+    categoryId: categoryId ?? null,
+  };
 
   if (typeof completed === "boolean") {
-    todo.completed = completed;
+    updates.completed = completed;
   }
 
-  res.json(todo);
+  const result = await todos.findOneAndUpdate(
+    { id: req.params.todoId, userId: req.params.userId },
+    { $set: updates },
+    { returnDocument: "after" }
+  );
+
+  if (!result) {
+    return res.status(404).json({ error: "To-do nicht gefunden" });
+  }
+
+  res.json(result);
 });
 
 // ToDo löschen
-app.delete("/users/:userId/todos/:todoId", (req, res) => {
-  const todoId = Number(req.params.todoId);
-  const index = todos.findIndex(
-    (item) => item.userId === req.params.userId && item.id === todoId
-  );
+app.delete("/users/:userId/todos/:todoId", async (req, res) => {
+  const result = await todos.deleteOne({
+    id: req.params.todoId,
+    userId: req.params.userId,
+  });
 
-  if (index === -1) {
-    return res.status(404).json({ error: "ToDo nicht gefunden" });
+  if (result.deletedCount === 0) {
+    return res.status(404).json({ error: "To-do nicht gefunden" });
   }
 
-  todos.splice(index, 1);
   res.status(204).send();
 });
 
 // Gruppendaten bekommen
-app.get("/groups", (req, res) => {
-  res.json(groups);
+app.get("/groups", async (req, res) => {
+  const allGroups = await groups.find().toArray();
+  res.json(allGroups);
 });
 
 // neue Gruppe erstellen
-app.post("/groups", (req, res) => {
+app.post("/groups", async (req, res) => {
   const { name, userId } = req.body ?? {};
 
   if (typeof name !== "string" || !name.trim()) {
     return res.status(400).json({ error: "Gruppenname darf nicht leer sein" });
   }
 
-  const user = users.find((item) => item.id === userId);
+  const user = await users.findOne({ id: userId });
 
   if (!user) {
     return res.status(404).json({ error: "Benutzer nicht gefunden" });
@@ -246,49 +240,62 @@ app.post("/groups", (req, res) => {
     memberIds: [user.id],
   };
 
-  groups.push(group);
+  await groups.insertOne(group);
   res.status(201).json(group);
 });
 
 // Gruppe beitreten
-app.post("/groups/:groupId/members", (req, res) => {
-  const group = groups.find((item) => item.id === req.params.groupId);
-
-  if (!group) {
-    return res.status(404).json({ error: "Gruppe nicht gefunden" });
-  }
-
+app.post("/groups/:groupId/members", async (req, res) => {
   const { userId } = req.body ?? {};
-  const user = users.find((item) => item.id === userId);
+
+  const user = await users.findOne({ id: userId });
 
   if (!user) {
     return res.status(404).json({ error: "Benutzer nicht gefunden" });
   }
 
-  if (!group.memberIds.includes(user.id)) {
-    group.memberIds.push(user.id);
+  const result = await groups.findOneAndUpdate(
+    { id: req.params.groupId },
+    { $addToSet: { memberIds: user.id } },
+    { returnDocument: "after" }
+  );
+
+  if (!result) {
+    return res.status(404).json({ error: "Gruppe nicht gefunden" });
   }
 
-  res.json(group);
+  res.json(result);
 });
 
-app.delete("/groups/:groupId/members/:userId", (req, res) => {
-  const group = groups.find((item) => item.id === req.params.groupId);
-
-  if (!group) {
-    return res.status(404).json({ error: "Gruppe nicht gefunden" });
-  }
-
-  const user = users.find((item) => item.id === req.params.userId);
+app.delete("/groups/:groupId/members/:userId", async (req, res) => {
+  const user = await users.findOne({ id: req.params.userId });
 
   if (!user) {
     return res.status(404).json({ error: "Benutzer nicht gefunden" });
   }
 
-  group.memberIds = group.memberIds.filter((id) => id !== user.id);
+  const result = await groups.updateOne(
+    { id: req.params.groupId },
+    { $pull: { memberIds: user.id } }
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(404).json({ error: "Gruppe nicht gefunden" });
+  }
+
   res.status(204).send();
 });
 
-app.listen(3001, () => {
-  console.log("Server läuft unter http://localhost:3001");
+async function startServer() {
+  await client.connect();
+  console.log("Mit MongoDB verbunden");
+
+  app.listen(3001, () => {
+    console.log("Server läuft unter http://localhost:3001");
+  });
+}
+
+startServer().catch((error) => {
+  console.error("Serverstart fehlgeschlagen:", error);
+  process.exit(1);
 });
