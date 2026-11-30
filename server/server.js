@@ -24,6 +24,41 @@ function publicUser(user) {
   return safeUser;
 }
 
+async function anmeldungPruefen(req, res, next) {
+  const header = req.get("Authorization") || "";
+  const match = header.match(/^Basic\s+(.+)$/i);
+
+  if (!match) {
+    return res.status(401).json({ error: "Anmeldung erforderlich" });
+  }
+
+  let email;
+  let password;
+
+  try {
+    const decoded = Buffer.from(match[1], "base64").toString("utf8");
+    const separator = decoded.indexOf(":");
+
+    if (separator < 0) {
+      return res.status(401).json({ error: "Anmeldung erforderlich" });
+    }
+
+    email = decoded.slice(0, separator).trim().toLowerCase();
+    password = decoded.slice(separator + 1);
+  } catch {
+    return res.status(401).json({ error: "Anmeldung erforderlich" });
+  }
+
+  const user = await users.findOne({ emailNormalized: email });
+
+  if (!user || user.password !== password) {
+    return res.status(401).json({ error: "E-Mail oder Passwort ist falsch." });
+  }
+
+  req.user = user;
+  next();
+}
+
 // Öffentliche Benutzerdaten für z.B. die Rangliste
 app.get("/users", async (req, res) => {
   const allUsers = await users.find().toArray();
@@ -68,31 +103,12 @@ app.post("/users", async (req, res) => {
 });
 
 // Login
-app.post("/login", async (req, res) => {
-  const { email, password } = req.body ?? {};
-  const normalizedEmail = String(email ?? "").trim().toLowerCase();
-
-  const user = await users.findOne({
-    emailNormalized: normalizedEmail,
-  });
-
-  if (!user) {
-    return res.status(404).json({
-      error: "Diese E-Mail-Adresse existiert nicht.",
-    });
-  }
-
-  if (user.password !== password) {
-    return res.status(400).json({
-      error: "Das Passwort ist falsch.",
-    });
-  }
-
-  res.json(publicUser(user));
+app.post("/login", anmeldungPruefen, (req, res) => {
+  res.json(publicUser(req.user));
 });
 
 // Anzeigenamen ändern
-app.patch("/users/:id", async (req, res) => {
+app.patch("/users/:id", anmeldungPruefen, async (req, res) => {
   const { name } = req.body ?? {};
 
   if (typeof name !== "string" || !name.trim()) {
@@ -113,7 +129,7 @@ app.patch("/users/:id", async (req, res) => {
 });
 
 // Alle ToDos eines Benutzers abrufen
-app.get("/users/:userId/todos", async (req, res) => {
+app.get("/users/:userId/todos", anmeldungPruefen, async (req, res) => {
   const user = await users.findOne({ id: req.params.userId });
 
   if (!user) {
@@ -125,7 +141,7 @@ app.get("/users/:userId/todos", async (req, res) => {
 });
 
 // ToDo für einen Benutzer anlegen
-app.post("/users/:userId/todos", async (req, res) => {
+app.post("/users/:userId/todos", anmeldungPruefen, async (req, res) => {
   const user = await users.findOne({ id: req.params.userId });
 
   if (!user) {
@@ -151,7 +167,7 @@ app.post("/users/:userId/todos", async (req, res) => {
 });
 
 // ToDo als erledigt markieren bzw. zurücksetzen
-app.patch("/users/:userId/todos/:todoId", async (req, res) => {
+app.patch("/users/:userId/todos/:todoId", anmeldungPruefen, async (req, res) => {
   const todo = await todos.findOne({
     id: req.params.todoId,
     userId: req.params.userId,
@@ -171,7 +187,7 @@ app.patch("/users/:userId/todos/:todoId", async (req, res) => {
 });
 
 // ToDo bearbeiten
-app.put("/users/:userId/todos/:todoId", async (req, res) => {
+app.put("/users/:userId/todos/:todoId", anmeldungPruefen, async (req, res) => {
   const { title, categoryId, completed } = req.body ?? {};
 
   if (typeof title !== "string" || !title.trim()) {
@@ -201,7 +217,7 @@ app.put("/users/:userId/todos/:todoId", async (req, res) => {
 });
 
 // ToDo löschen
-app.delete("/users/:userId/todos/:todoId", async (req, res) => {
+app.delete("/users/:userId/todos/:todoId", anmeldungPruefen, async (req, res) => {
   const result = await todos.deleteOne({
     id: req.params.todoId,
     userId: req.params.userId,
@@ -221,7 +237,7 @@ app.get("/groups", async (req, res) => {
 });
 
 // neue Gruppe erstellen
-app.post("/groups", async (req, res) => {
+app.post("/groups", anmeldungPruefen, async (req, res) => {
   const { name, userId } = req.body ?? {};
 
   if (typeof name !== "string" || !name.trim()) {
@@ -245,7 +261,7 @@ app.post("/groups", async (req, res) => {
 });
 
 // Gruppe beitreten
-app.post("/groups/:groupId/members", async (req, res) => {
+app.post("/groups/:groupId/members", anmeldungPruefen, async (req, res) => {
   const { userId } = req.body ?? {};
 
   const user = await users.findOne({ id: userId });
@@ -267,7 +283,7 @@ app.post("/groups/:groupId/members", async (req, res) => {
   res.json(result);
 });
 
-app.delete("/groups/:groupId/members/:userId", async (req, res) => {
+app.delete("/groups/:groupId/members/:userId", anmeldungPruefen, async (req, res) => {
   const user = await users.findOne({ id: req.params.userId });
 
   if (!user) {

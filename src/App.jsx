@@ -37,6 +37,7 @@ function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [loginSuccessMessage, setLoginSuccessMessage] = useState("");
+  const [zugang, setZugang] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -59,24 +60,23 @@ function App() {
       .catch(console.error);
   }, []);
 
-  async function apiRequest(url, options = {}) {
+  async function apiRequest(url, options = {}, zugangOverride = zugang) {
+    const headers = {
+      ...options.headers,
+      ...(zugangOverride ? { Authorization: zugangOverride } : {}),
+    };
+
     let response;
 
     try {
-      response = await fetch(url, options);
+      response = await fetch(url, { ...options, headers });
     } catch {
       throw new Error(
         "Der Server ist nicht erreichbar. Bitte versuche es später erneut."
       );
     }
 
-    if (response.status === 204) {
-      if (!response.ok) {
-        throw new Error("Die Anfrage ist fehlgeschlagen.");
-      }
-
-      return null;
-    }
+    if (response.status === 204) return null;
 
     let data;
 
@@ -93,9 +93,11 @@ function App() {
     return data;
   }
 
-  async function loadTodos(userId) {
+  async function loadTodos(userId, zugangOverride = zugang) {
     const data = await apiRequest(
-      `http://localhost:3001/users/${userId}/todos`
+      `http://localhost:3001/users/${userId}/todos`,
+      {},
+      zugangOverride
     );
 
     setTodos(data);
@@ -236,37 +238,36 @@ function App() {
   }
 
   async function handleLogin({ email, password }) {
+    const zugang = `Basic ${btoa(`${email}:${password}`)}`;
+
     let response;
 
     try {
       response = await fetch("http://localhost:3001/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
+        method: "POST",
+        headers: { Authorization: zugang },
+      });
     } catch {
       throw new Error("Der Server ist nicht erreichbar. Bitte versuche es später erneut.");
     }
-    
+
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || "Anmeldung fehlgeschlagen.");
+      throw new Error(data.error || "E-Mail oder Passwort ist falsch.");
     }
 
-    const user = data;
-
+    setZugang(zugang);
     setUsers((currentUsers) => [
-      ...currentUsers.filter((item) => item.id !== user.id),
-      user,
+      ...currentUsers.filter((item) => item.id !== data.id),
+      data,
     ]);
-    setCurrentUserId(user.id);
+    setCurrentUserId(data.id);
 
-    const userGroup = groups.find((group) => group.memberIds.includes(user.id));
+    const userGroup = groups.find((group) => group.memberIds.includes(data.id));
     setCurrentGroupId(userGroup?.id ?? null);
 
-    await loadTodos(user.id);
-
+    await loadTodos(data.id, zugang);
     setIsLoggedIn(true);
     navigate("/");
   }
