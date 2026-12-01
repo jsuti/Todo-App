@@ -8,6 +8,7 @@ const db = client.db("toDo-App");
 const users = db.collection("users");
 const todos = db.collection("todos");
 const groups = db.collection("groups");
+const settings = db.collection("settings");
 
 const app = express();
 
@@ -91,6 +92,7 @@ app.post("/users", async (req, res) => {
     password,
     name: email.trim(),
     points: 0,
+    categoryCounts: {},
     bestCategoryId: null,
   };
 
@@ -127,6 +129,18 @@ app.patch("/users/:id", anmeldungPruefen, async (req, res) => {
 
   res.json(publicUser(result));
 });
+
+// zehn Punkte pro abgeschlossenen ToDo
+async function punkteBeiStatuswechselAnpassen(userId, vorherErledigt, nachherErledigt) {
+  if (vorherErledigt === nachherErledigt) return;
+
+  const punkteAenderung = nachherErledigt ? 10 : -10;
+
+  await users.updateOne(
+    { id: userId },
+    { $inc: { points: punkteAenderung } }
+  );
+}
 
 // Alle ToDos eines Benutzers abrufen
 app.get("/users/:userId/todos", anmeldungPruefen, async (req, res) => {
@@ -166,6 +180,34 @@ app.post("/users/:userId/todos", anmeldungPruefen, async (req, res) => {
   res.status(201).json(todo);
 });
 
+async function kategorieZaehlerAktualisieren(userId, categoryId, delta) {
+  if (categoryId == null) return;
+
+  const key = String(categoryId);
+
+  const user = await users.findOne({ id: userId });
+  const categoryCounts = { ...(user?.categoryCounts ?? {}) };
+
+  categoryCounts[key] = Math.max(0, (categoryCounts[key] ?? 0) + delta);
+
+  const topKategorie = Object.entries(categoryCounts)
+    .filter(([, anzahl]) => anzahl > 0)
+    .sort(
+      ([idA, anzahlA], [idB, anzahlB]) =>
+        anzahlB - anzahlA || Number(idA) - Number(idB)
+    )[0];
+
+  await users.updateOne(
+    { id: userId },
+    {
+      $set: {
+        categoryCounts,
+        bestCategoryId: topKategorie ? Number(topKategorie[0]) : null,
+      },
+    }
+  );
+}
+
 // ToDo als erledigt markieren bzw. zurücksetzen
 app.patch("/users/:userId/todos/:todoId", anmeldungPruefen, async (req, res) => {
   const todo = await todos.findOne({
@@ -181,6 +223,20 @@ app.patch("/users/:userId/todos/:todoId", anmeldungPruefen, async (req, res) => 
     { id: req.params.todoId, userId: req.params.userId },
     { $set: { completed: !todo.completed } },
     { returnDocument: "after" }
+  );
+
+  await punkteBeiStatuswechselAnpassen(
+    todo.userId,
+    todo.completed,
+    result.completed
+  );
+
+  const delta = result.completed ? 1 : -1;
+
+  await kategorieZaehlerAktualisieren(
+    todo.userId,
+    todo.categoryId,
+    delta
   );
 
   res.json(result);
@@ -302,9 +358,67 @@ app.delete("/groups/:groupId/members/:userId", anmeldungPruefen, async (req, res
   res.status(204).send();
 });
 
+function heutigesDatum() {
+  const teile = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Berlin",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const datum = Object.fromEntries(
+    teile.map(({ type, value }) => [type, value])
+  );
+
+  return `${datum.year}-${datum.month}-${datum.day}`;
+}
+
+let resetLaeuft = false;
+
+async function taeglichenTodoResetNachholen() {
+  if (resetLaeuft) return;
+
+  resetLaeuft = true;
+
+  try {
+    const heute = heutigesDatum();
+    const status = await settings.findOne({ _id: "dailyTodoReset" });
+
+    if (status?.lastResetDate === heute) {
+      return;
+    }
+
+    const ergebnis = await todos.updateMany(
+      { completed: true },
+      { $set: { completed: false } }
+    );
+
+    await settings.updateOne(
+      { _id: "dailyTodoReset" },
+      { $set: { lastResetDate: heute } },
+      { upsert: true }
+    );
+
+    console.log(
+      `Todo-Reset für ${heute}: ${ergebnis.modifiedCount} Todos zurückgesetzt`
+    );
+  } finally {
+    resetLaeuft = false;
+  }
+}
+
 async function startServer() {
   await client.connect();
   console.log("Mit MongoDB verbunden");
+
+  const resetPruefen = () => {
+    taeglichenTodoResetNachholen().catch((error) => {
+      console.error("Todo-Reset fehlgeschlagen:", error);
+    });
+  };
+
+  resetPruefen();
+  setInterval(resetPruefen, 60_000);
 
   app.listen(3001, () => {
     console.log("Server läuft unter http://localhost:3001");

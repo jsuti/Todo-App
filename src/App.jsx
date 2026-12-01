@@ -128,6 +128,9 @@ function App() {
         todo.id === updatedTodo.id ? updatedTodo : todo
       )
     );
+
+    const aktualisierteUsers = await apiRequest("http://localhost:3001/users");
+    setUsers(aktualisierteUsers);
   }
 
   async function updateTodo(updatedTodo) {
