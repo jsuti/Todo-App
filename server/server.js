@@ -2,7 +2,9 @@ import express from "express";
 import cors from "cors";
 import { MongoClient } from "mongodb";
 
+const port = process.env.PORT || 3001;
 const url = process.env.MONGODB_URL || "mongodb://localhost:27017";
+const origin = process.env.CORS_ORIGIN || "http://localhost:5173";
 const client = new MongoClient(url);
 const db = client.db("toDo-App");
 const users = db.collection("users");
@@ -17,7 +19,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(cors({ origin: "http://localhost:5173" }));
+app.use(cors({ origin }));
 app.use(express.json());
 
 function publicUser(user) {
@@ -420,8 +422,8 @@ async function startServer() {
   resetPruefen();
   setInterval(resetPruefen, 60_000);
 
-  app.listen(3001, () => {
-    console.log("Server läuft unter http://localhost:3001");
+  app.listen(port, () => {
+    console.log('Server läuft auf ${port}');
   });
 }
 
