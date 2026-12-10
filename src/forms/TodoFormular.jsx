@@ -5,8 +5,9 @@ import FormularEingabe from "../components/FormularEingabe/FormularEingabe";
 import KategorienAuswahl from "../components/KategorienAuswahl/KategorienAuswahl";
 import FormularMessagebox from "../components/FormularMessagebox/FormularMessageBox";
 
-function NeuesTodoFormular({ onSubmit, onClose, categories }) {
+function TodoFormular({ todo = null, onSubmit, onClose, categories }) {
   const [error, setError] = useState("");
+  const isEditing = Boolean(todo);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -15,12 +16,23 @@ function NeuesTodoFormular({ onSubmit, onClose, categories }) {
     const formData = new FormData(event.currentTarget);
 
     try {
-      await onSubmit({
+      const values = {
         title: formData.get("title").trim(),
         categoryId: Number(formData.get("categoryId")) || null,
-      });
+      };
+
+      await onSubmit(
+        isEditing
+          ? { id: todo.id, ...values }
+          : values
+      );
+
+      onClose();
     } catch (submitError) {
-      setError(submitError.message || "To-do konnte nicht gespeichert werden.");
+      setError(
+        submitError.message ||
+          `To-do konnte nicht ${isEditing ? "bearbeitet" : "erstellt"} werden.`
+      );
     }
   }
 
@@ -34,7 +46,7 @@ function NeuesTodoFormular({ onSubmit, onClose, categories }) {
       >
         <Seitenkopf
           eyebrowText="Was gibt es zu tun?"
-          header="ToDo hinzufügen"
+          header={isEditing ? "To-do bearbeiten" : "Neues To-do"}
         />
 
         <form onSubmit={handleSubmit}>
@@ -42,15 +54,21 @@ function NeuesTodoFormular({ onSubmit, onClose, categories }) {
             label="Name des Eintrags"
             name="title"
             placeholder="Namen eingeben"
+            defaultValue={todo?.title ?? ""}
           />
 
-          <KategorienAuswahl categories={categories} />
+          <KategorienAuswahl
+            categories={categories}
+            selectedCategoryId={todo?.categoryId ?? null}
+          />
 
           <FormularMessagebox type="error" message={error} />
 
           <div className="todo-form__actions">
             <button type="button" onClick={onClose}>Zurück</button>
-            <button type="submit">Übernehmen</button>
+            <button type="submit">
+              {isEditing ? "Übernehmen" : "Erstellen"}
+            </button>
           </div>
         </form>
       </section>
@@ -58,4 +76,4 @@ function NeuesTodoFormular({ onSubmit, onClose, categories }) {
   );
 }
 
-export default NeuesTodoFormular;
+export default TodoFormular;

@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Routes, Route } from "react-router-dom";
-import { useNavigate } from "react-router-dom";
-
+import { useGroups } from "./hooks/useGroups";
+import { useTodos } from "./hooks/useTodos";
+import { useAuth } from "./hooks/useAuth";
 import Home from "./pages/Home/Home";
 import Rangliste from "./pages/Rangliste/Rangliste";
 import Einstellungen from "./pages/Einstellungen/Einstellungen";
 import Navigation from "./components/Navigation/Navigation";
-import NeuesTodoFormular from "./forms/NeuesTodoFormular";
-import TodoBearbeitenFormular from "./forms/TodoBearbeitenFormular";
+import TodoFormular from "./forms/TodoFormular";
 import GruppeBeitretenFormular from "./forms/GruppeBeitretenFormular";
 import GruppeErstellenFormular from "./forms/GruppeErstellenFormular";
 import AnmeldungFormular from "./forms/AnmeldungFormular";
@@ -21,290 +21,66 @@ const initialCategories = [
 ];
 
 function App() {
-  const [todos, setTodos] = useState([]);
   const categories = initialCategories;
-  const [users, setUsers] = useState([]);
-  const [groups, setGroups] = useState([]);
-  const [currentUserId, setCurrentUserId] = useState(null);
-  const currentUser = users.find((user) => user.id === currentUserId);
-  const [currentGroupId, setCurrentGroupId] = useState(null);
-  const displayName = currentUser?.name ?? "";
-  const currentGroup = groups.find((group) => group.id === currentGroupId);
   const [isTodoFormOpen, setIsTodoFormOpen] = useState(false);
   const [editingTodo, setEditingTodo] = useState(null);
   const [isJoinGroupFormOpen, setIsJoinGroupFormOpen] = useState(false);
   const [isCreateGroupFormOpen, setIsCreateGroupFormOpen] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [loginSuccessMessage, setLoginSuccessMessage] = useState("");
-  const [zugang, setZugang] = useState(null);
-  const navigate = useNavigate();
+
+  const {
+    users,
+    currentUserId,
+    zugang,
+    isLoggedIn,
+    displayName,
+    handleLogin,
+    handleRegister,
+    updateDisplayName,
+    refreshUsers
+  } = useAuth();
+
+  const {
+    todos,
+    loadTodos,
+    toggleTodo,
+    deleteTodo,
+    addTodo,
+    updateTodo,
+  } = useTodos(currentUserId, zugang);
 
   useEffect(() => {
-    fetch("http://localhost:3001/users")
-      .then((response) => {
-        if (!response.ok) throw new Error("Benutzer konnten nicht geladen werden");
-        return response.json();
-      })
-      .then(setUsers)
-      .catch(console.error);
-  }, []);
-
-  useEffect(() => {
-    fetch("http://localhost:3001/groups")
-      .then((response) => {
-        if (!response.ok) throw new Error("Gruppen konnten nicht geladen werden");
-        return response.json();
-      })
-      .then(setGroups)
-      .catch(console.error);
-  }, []);
-
-  async function apiRequest(url, options = {}, zugangOverride = zugang) {
-    const headers = {
-      ...options.headers,
-      ...(zugangOverride ? { Authorization: zugangOverride } : {}),
-    };
-
-    let response;
-
-    try {
-      response = await fetch(url, { ...options, headers });
-    } catch {
-      throw new Error(
-        "Der Server ist nicht erreichbar. Bitte versuche es später erneut."
-      );
+    if (isLoggedIn && currentUserId && zugang) {
+      loadTodos(currentUserId, zugang).catch(console.error);
     }
+  }, [isLoggedIn, currentUserId, zugang]);
 
-    if (response.status === 204) return null;
-
-    let data;
-
-    try {
-      data = await response.json();
-    } catch {
-      throw new Error("Der Server hat eine ungültige Antwort gesendet.");
-    }
-
-    if (!response.ok) {
-      throw new Error(data.error || "Die Anfrage ist fehlgeschlagen.");
-    }
-
-    return data;
+  async function handleToggleTodo(id) {
+    await toggleTodo(id);
+    await refreshUsers();
   }
 
-  async function loadTodos(userId, zugangOverride = zugang) {
-    const data = await apiRequest(
-      `http://localhost:3001/users/${userId}/todos`,
-      {},
-      zugangOverride
-    );
-
-    setTodos(data);
-  }
-
-  async function addTodo({ title, categoryId }) {
-    const newTodo = await apiRequest(
-      `http://localhost:3001/users/${currentUserId}/todos`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, categoryId }),
-      }
-    );
-
-    setTodos((currentTodos) => [...currentTodos, newTodo]);
-    setIsTodoFormOpen(false);
-  }
-
-  async function toggleTodo(id) {
-    const updatedTodo = await apiRequest(
-      `http://localhost:3001/users/${currentUserId}/todos/${id}`,
-      { method: "PATCH" }
-    );
-
-    setTodos((currentTodos) =>
-      currentTodos.map((todo) =>
-        todo.id === updatedTodo.id ? updatedTodo : todo
-      )
-    );
-
-    const aktualisierteUsers = await apiRequest("http://localhost:3001/users");
-    setUsers(aktualisierteUsers);
-  }
-
-  async function updateTodo(updatedTodo) {
-    const savedTodo = await apiRequest(
-      `http://localhost:3001/users/${currentUserId}/todos/${updatedTodo.id}`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: updatedTodo.title,
-          categoryId: updatedTodo.categoryId,
-          completed: updatedTodo.completed,
-        }),
-      }
-    );
-
-    setTodos((currentTodos) =>
-      currentTodos.map((todo) =>
-        todo.id === savedTodo.id ? savedTodo : todo
-      )
-    );
-
-    setEditingTodo(null);
-  }
-
-  async function deleteTodo(id) {
-    await apiRequest(
-      `http://localhost:3001/users/${currentUserId}/todos/${id}`,
-      { method: "DELETE" }
-    );
-
-    setTodos((currentTodos) => currentTodos.filter((todo) => todo.id !== id));
-  }
-
-  async function updateDisplayName(name) {
-    const trimmedName = name.trim();
-
-    if (!trimmedName) {
-      throw new Error("Der Anzeigename darf nicht leer sein.");
-    }
-
-    const updatedUser = await apiRequest(
-      `http://localhost:3001/users/${currentUserId}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmedName }),
-      }
-    );
-
-    setUsers((currentUsers) =>
-      currentUsers.map((user) =>
-        user.id === updatedUser.id ? updatedUser : user
-      )
-    );
-  }
-
-  async function joinGroup(groupId) {
-    const updatedGroup = await apiRequest(
-      `http://localhost:3001/groups/${groupId}/members`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: currentUserId }),
-      }
-    );
-
-    setGroups((currentGroups) =>
-      currentGroups.map((group) =>
-        group.id === updatedGroup.id ? updatedGroup : group
-      )
-    );
-
-    setCurrentGroupId(updatedGroup.id);
-  }
-
-  async function createGroup(name) {
-    const newGroup = await apiRequest("http://localhost:3001/groups", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, userId: currentUserId }),
-    });
-
-    setGroups((currentGroups) => [...currentGroups, newGroup]);
-    setCurrentGroupId(newGroup.id);
-  }
-
-  async function leaveGroup() {
-    if (!currentGroupId) return;
-
-    await apiRequest(
-      `http://localhost:3001/groups/${currentGroupId}/members/${currentUserId}`,
-      { method: "DELETE" }
-    );
-
-    setGroups((currentGroups) =>
-      currentGroups.map((group) =>
-        group.id === currentGroupId
-          ? {
-              ...group,
-              memberIds: group.memberIds.filter((id) => id !== currentUserId),
-            }
-          : group
-      )
-    );
-
-    setCurrentGroupId(null);
-  }
-
-  async function handleLogin({ email, password }) {
-    const zugang = `Basic ${btoa(`${email}:${password}`)}`;
-
-    let response;
-
-    try {
-      response = await fetch("http://localhost:3001/login", {
-        method: "POST",
-        headers: { Authorization: zugang },
-      });
-    } catch {
-      throw new Error("Der Server ist nicht erreichbar. Bitte versuche es später erneut.");
-    }
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || "E-Mail oder Passwort ist falsch.");
-    }
-
-    setZugang(zugang);
-    setUsers((currentUsers) => [
-      ...currentUsers.filter((item) => item.id !== data.id),
-      data,
-    ]);
-    setCurrentUserId(data.id);
-
-    const userGroup = groups.find((group) => group.memberIds.includes(data.id));
-    setCurrentGroupId(userGroup?.id ?? null);
-
-    await loadTodos(data.id, zugang);
-    setIsLoggedIn(true);
-    navigate("/");
-  }
-
-  async function handleRegister({ email, password }) {
-    let response;
-
-    try {
-      response = await fetch("http://localhost:3001/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-    } catch {
-      throw new Error("Der Server ist nicht erreichbar. Bitte versuche es später erneut.");
-    }
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || "Registrierung fehlgeschlagen.");
-    }
-
-    setIsRegistering(false);
-    setLoginSuccessMessage(
-      "Registrierung erfolgreich. Du kannst dich jetzt anmelden."
-    );
-  }
+  const {
+    groups,
+    currentGroup,
+    currentGroupId,
+    joinGroup,
+    createGroup,
+    leaveGroup,
+  } = useGroups(currentUserId, zugang);
 
   if (!isLoggedIn) {
     if (isRegistering) {
       return (
         <RegistrierungFormular
-          onSubmit={handleRegister}
+          onSubmit={async (credentials) => {
+            await handleRegister(credentials);
+            setIsRegistering(false);
+            setLoginSuccessMessage(
+              "Registrierung erfolgreich. Du kannst dich jetzt anmelden."
+            );
+          }}
           onBack={() => setIsRegistering(false)}
         />
       );
@@ -334,7 +110,7 @@ function App() {
                 displayName={displayName}
                 todos={todos}
                 categories={categories}
-                onToggle={toggleTodo}
+                onToggle={handleToggleTodo}
                 onDelete={deleteTodo}
                 onAdd={() => setIsTodoFormOpen(true)}
                 onEdit={setEditingTodo}
@@ -373,22 +149,15 @@ function App() {
 
       <Navigation />
 
-      {isTodoFormOpen && (
-        <NeuesTodoFormular
-          categories={categories}
-          onSubmit={addTodo}
-          onClose={() => setIsTodoFormOpen(false)}
-        />
-      )}
-
-      {/* Alle Formulare im Vorhinein rendern */}
-
-      {editingTodo && (
-        <TodoBearbeitenFormular
+      {(isTodoFormOpen || editingTodo) && (
+        <TodoFormular
           todo={editingTodo}
           categories={categories}
-          onSubmit={updateTodo}
-          onClose={() => setEditingTodo(null)}
+          onSubmit={editingTodo ? updateTodo : addTodo}
+          onClose={() => {
+            setIsTodoFormOpen(false);
+            setEditingTodo(null);
+          }}
         />
       )}
 
